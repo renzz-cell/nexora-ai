@@ -279,7 +279,27 @@ class MainActivity : Activity() {
 
         @JavascriptInterface
         fun getDiag(): String {
-            return if (live.isActive) live.lastDiag else ""
+            val o = try {
+                if (live.isActive && live.lastDiag.isNotEmpty()) JSONObject(live.lastDiag) else JSONObject()
+            } catch (e: Exception) {
+                JSONObject()
+            }
+            o.put("nexora", engine.statusJson())
+            return o.toString()
+        }
+
+        @JavascriptInterface
+        fun openTtsSettings() {
+            runOnUiThread {
+                try {
+                    startActivity(Intent("com.android.settings.TTS_SETTINGS"))
+                } catch (e: Exception) {
+                    try {
+                        startActivity(Intent(Settings.ACTION_SETTINGS))
+                    } catch (_: Exception) {
+                    }
+                }
+            }
         }
 
         @JavascriptInterface

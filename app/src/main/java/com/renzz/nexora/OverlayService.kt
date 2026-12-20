@@ -280,6 +280,11 @@ class OverlayService : Service() {
         }
 
         @JavascriptInterface
+        fun connectLive() {
+            main.post { startLive() }
+        }
+
+        @JavascriptInterface
         fun disconnectLive() {
             main.post {
                 live?.disconnect()

@@ -8,13 +8,13 @@
     var n = function () {};
     return { getSettings: function () { return JSON.stringify(st); }, saveSettings: function (j) { st = Object.assign(st, JSON.parse(j)); },
       testKey: n, listModels: n, openLogin: n, logoutTikTok: n, connectLive: n, disconnectLive: n, ask: n, speakTest: n,
-      stopTalking: n, clearMemory: n, showTikTok: n, openUrl: n, startOverlay: n, stopOverlay: n, getDiag: function () { return ''; } };
+      stopTalking: n, clearMemory: n, showTikTok: n, openUrl: n, startOverlay: n, stopOverlay: n, openTtsSettings: n, getDiag: function () { return ''; } };
   })();
 
   var OV = /[?&]overlay=1/.test(location.search);
   if (OV) document.body.classList.add('ov');
   var S = {};
-  var live = { v: 'off', msg: '' }, holdErr = false;
+  var live = { v: 'off', msg: '' }, holdErr = false, wantLive = false, retryN = 0, retryT = 0;
   var capTimer = 0, toastTimer = 0, splashTimer = 0;
   var COLORS = ['#6df4ff', '#9fe7ff', '#7ef0c8', '#b5a8ff', '#ffd27a', '#ff9fb2'];
 
@@ -22,7 +22,7 @@
     var t = $('toast');
     t.textContent = msg; t.className = 'toast show' + (ok ? ' ok' : '');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () { t.className = 'toast' + (ok ? ' ok' : ''); }, 4200);
+    toastTimer = setTimeout(function () { t.className = 'toast' + (ok ? ' ok' : ''); }, ok ? 4200 : 8000);
   }
 
   function hash(s) { var h = 0; for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return Math.abs(h); }
@@ -109,16 +109,38 @@
   }
 
   // ---------- status TikTok ----------
-  function setLive(v, msg) {
+  function setLive(v, msg, initial) {
     if (v === 'off' && holdErr) { holdErr = false; return; }
     live = { v: v, msg: msg || '' };
     var dot = $('ttDot'), txt = $('ttText'), btn = $('btnLive');
     dot.className = 'dot';
-    if (v === 'connecting') { dot.classList.add('connecting'); txt.textContent = 'Menghubungkan...'; btn.textContent = 'Batal'; btn.className = 'live-btn busy'; }
-    else if (v === 'connected') { dot.classList.add('on'); txt.textContent = S.tiktokUser ? '@' + S.tiktokUser.replace(/^@/, '') + ' live' : 'Live terhubung'; btn.textContent = 'Hentikan'; btn.className = 'live-btn on'; }
-    else if (v === 'error' || v === 'ended') { dot.classList.add('error'); txt.textContent = v === 'ended' ? 'Live tidak aktif' : 'Gagal terhubung'; btn.textContent = 'Mulai live'; btn.className = 'live-btn'; if (msg) toast(msg); }
-    else { txt.textContent = S.ttLogged ? 'TikTok siap' : 'TikTok belum terhubung'; btn.textContent = 'Mulai live'; btn.className = 'live-btn'; }
-    if (v === 'ended' || v === 'error') { holdErr = true; A.disconnectLive(); }
+    if (v === 'connecting') {
+      dot.classList.add('connecting'); txt.textContent = 'Menghubungkan...'; btn.textContent = 'Hentikan'; btn.className = 'live-btn busy';
+    } else if (v === 'connected') {
+      retryN = 0; dot.classList.add('on'); txt.textContent = S.tiktokUser ? '@' + S.tiktokUser.replace(/^@/, '') + ' live' : 'Live terhubung';
+      btn.textContent = 'Hentikan'; btn.className = 'live-btn on';
+    } else if (v === 'error' || v === 'ended') {
+      if (wantLive) {
+        retryN++;
+        dot.classList.add('connecting'); txt.textContent = 'Menunggu live...'; btn.textContent = 'Hentikan'; btn.className = 'live-btn busy';
+        if (retryN === 1 && msg) toast(msg + ' Nexora mencoba lagi otomatis.');
+        clearTimeout(retryT);
+        retryT = setTimeout(function () { if (wantLive) A.connectLive(); }, Math.min(60000, 8000 * retryN));
+      } else {
+        dot.classList.add('error'); txt.textContent = v === 'ended' ? 'Live tidak aktif' : 'Gagal terhubung';
+        btn.textContent = 'Mulai live'; btn.className = 'live-btn'; if (msg) toast(msg);
+      }
+      holdErr = true; A.disconnectLive();
+    } else {
+      if (!initial && wantLive) { wantLive = false; clearTimeout(retryT); A.saveSettings(JSON.stringify({ autoLive: false })); S.autoLive = false; }
+      txt.textContent = S.ttLogged ? 'TikTok siap' : 'TikTok belum terhubung'; btn.textContent = 'Mulai live'; btn.className = 'live-btn';
+    }
+  }
+  function stopLive() {
+    wantLive = false; clearTimeout(retryT); retryN = 0;
+    A.saveSettings(JSON.stringify({ autoLive: false })); S.autoLive = false;
+    A.disconnectLive();
+    holdErr = false; setLive('off', '', true);
   }
 
   // ---------- event dari Kotlin ----------
@@ -236,6 +258,7 @@
       if (!raw) { o.textContent = 'Belum ada data. Tekan Mulai live dulu, tunggu 10 detik, lalu ketuk lagi.'; return; }
       try { var d = JSON.parse(raw); o.textContent = JSON.stringify(d, null, 1); } catch (e) { o.textContent = raw; }
     };
+    $('btnTts').onclick = function () { A.openTtsSettings(); };
     $('btnVoice').onclick = function () { persist(); A.speakTest(); };
     $('btnMem').onclick = function () { A.clearMemory(); toast('Nexora melupakan percakapan sebelumnya', true); };
     $('fRate').oninput = function () { $('oRate').textContent = (+this.value).toFixed(2); };
@@ -249,15 +272,22 @@
       addMsg('Kamu', t); inp.value = ''; A.ask(t);
     };
     $('btnLive').onclick = function () {
-      if (live.v === 'connecting' || live.v === 'connected') { A.disconnectLive(); return; }
+      if (wantLive || live.v === 'connecting' || live.v === 'connected') { stopLive(); return; }
       if (!S.apiKey) { openSheet(true); return; }
       if (!S.tiktokUser) { openSheet(false); toast('Isi username TikTok yang sedang live.'); return; }
+      wantLive = true; retryN = 0; S.autoLive = true;
+      A.saveSettings(JSON.stringify({ autoLive: true }));
       A.connectLive();
     };
     $('holo').addEventListener('click', function () { document.body.classList.toggle('clean'); });
 
-    setLive('off', '');
+    wantLive = OV ? true : !!S.autoLive;
+    setLive('off', '', true);
     renderOv();
+    if (!OV && wantLive) {
+      if (S.apiKey && S.tiktokUser) setTimeout(function () { if (wantLive) A.connectLive(); }, 900);
+      else wantLive = false;
+    }
     if (!S.apiKey && !OV) openSheet(true);
   }
   init();

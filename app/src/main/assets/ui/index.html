@@ -113,13 +113,15 @@
       <label for="fPitch">Nada suara <output id="oPitch"></output></label>
       <input id="fPitch" type="range" min="0.6" max="1.4" step="0.05">
       <button class="btn ghost" id="btnVoice" type="button">Tes suara</button>
+      <button class="btn ghost" id="btnTts" type="button">Buka pengaturan suara HP</button>
+      <p class="hint">Kalau Nexora menjawab tapi tidak bersuara: pasang Google Speech Services, unduh data bahasa Indonesia, dan naikkan volume media.</p>
     </section>
 
     <section class="sec">
       <h3>Perilaku saat live</h3>
       <label for="fMode">Komentar yang dijawab</label>
       <select id="fMode">
-        <option value="smart">Pintar: pertanyaan, sapaan, atau menyebut Nexora</option>
+        <option value="smart">Pintar: hampir semua komentar bermakna (spam diabaikan)</option>
         <option value="mention">Hanya yang menyebut Nexora</option>
         <option value="all">Semua komentar</option>
       </select>

@@ -18,6 +18,7 @@ class Store(ctx: Context) {
         .put("replyMode", "smart")
         .put("cooldown", 3)
         .put("thankGifts", true)
+        .put("autoLive", false)
         .put("greetJoins", true)
         .put("thankLikes", true)
         .put("thankFollows", true)

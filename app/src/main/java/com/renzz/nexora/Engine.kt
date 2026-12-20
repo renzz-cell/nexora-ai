@@ -37,6 +37,12 @@ class Engine(ctx: Context, private val store: Store, private val emitter: (JSONO
     private var lastEnd = 0L
 
     @Volatile
+    private var lastError = ""
+
+    @Volatile
+    private var lastErrAt = 0L
+
+    @Volatile
     private var lastJoinSpeak = 0L
 
     @Volatile
@@ -76,6 +82,13 @@ class Engine(ctx: Context, private val store: Store, private val emitter: (JSONO
         voice.shutdown()
     }
 
+    fun statusJson(): JSONObject = JSONObject()
+        .put("antrean", synchronized(items) { items.size })
+        .put("suaraSiap", voice.isReady)
+        .put("bahasaIndonesiaOk", voice.langOk)
+        .put("mesinSuara", voice.engineName)
+        .put("errorTerakhir", lastError)
+
     fun stopTalking() {
         voice.stop()
     }
@@ -95,9 +108,9 @@ class Engine(ctx: Context, private val store: Store, private val emitter: (JSONO
         val ok = when (mode) {
             "all" -> true
             "mention" -> score >= 3
-            else -> score >= 1 || t.length >= 24
+            else -> score >= 1 || t.length >= 6
         }
-        if (!ok || t.length < 2) return
+        if (!ok || t.length < 2 || !Regex("[\\p{L}\\p{N}]{2}").containsMatchIn(t)) return
         enqueue(Ev("comment", user, t, 1, score))
     }
 
@@ -197,6 +210,7 @@ class Engine(ctx: Context, private val store: Store, private val emitter: (JSONO
     private fun scoreOf(t: String): Int {
         val l = t.lowercase()
         if (l.contains("nexora") || l.contains("nexo ")) return 3
+        if (Regex("\\b(sebut|sapa|panggil|bilang|ucapkan|sampaikan|katakan|nyanyi|ceritakan|jelaskan|tolong|coba|ayo|dong|salam)").containsMatchIn(l)) return 2
         if (l.contains("?") || Regex("^(apa|siapa|kenapa|gimana|bagaimana|kapan|dimana|di mana|berapa|bisa|boleh|apakah|kok|why|what|how|who|can|where|when)\\b").containsMatchIn(l)) return 2
         if (Regex("^(halo|hai|hi|hello|hey|p+|assalam|salam|selamat|pagi|siang|sore|malam|permisi)\\b").containsMatchIn(l)) return 1
         return 0
@@ -281,7 +295,9 @@ class Engine(ctx: Context, private val store: Store, private val emitter: (JSONO
             Brain.clean(brain.reply(prompt))
         } catch (ex: Exception) {
             val msg = ex.message ?: "Gagal memanggil Gemini."
-            emit { put("t", "error"); put("msg", msg) }
+            lastError = msg
+            lastErrAt = System.currentTimeMillis()
+            emit { put("t", "error"); put("msg", "Nexora tidak bisa menjawab: $msg") }
             emit { put("t", "state"); put("v", "idle") }
             try {
                 Thread.sleep(4000)
@@ -315,6 +331,17 @@ class Engine(ctx: Context, private val store: Store, private val emitter: (JSONO
             emit { put("t", "word"); put("s", st); put("e", en) }
         }
         if (!ok) {
+            val now = System.currentTimeMillis()
+            if (now - lastErrAt > 30000) {
+                lastErrAt = now
+                val why = when {
+                    voice.failed || !voice.isReady -> "Mesin suara HP belum siap. Pasang Google Speech Services lalu buka pengaturan suara HP."
+                    !voice.langOk -> "Bahasa Indonesia belum ada di mesin suara. Unduh data suara Indonesia di pengaturan suara HP."
+                    else -> "Suara gagal diputar. Cek volume media HP dan coba Tes suara di Pengaturan."
+                }
+                lastError = why
+                emit { put("t", "error"); put("msg", why) }
+            }
             try {
                 Thread.sleep(900L + reply.length * 55L)
             } catch (_: InterruptedException) {
