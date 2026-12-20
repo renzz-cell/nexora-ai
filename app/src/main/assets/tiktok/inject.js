@@ -1,142 +1,209 @@
-/* Nexora - pembaca komentar & gift dari halaman live TikTok (web).
- * Jika TikTok mengubah tampilan webnya, edit daftar selector di bawah
- * (atau isi "Selector chat/gift" di Pengaturan > Lanjutan tanpa build ulang). */
+/* Nexora - pembaca live TikTok (web) v4.
+ * Mengenali baris chat lewat 2 cara: (1) selector data-e2e/kelas yang dikenal, (2) otomatis: mencari daftar pesan
+ * di sisi kanan halaman dan membaca setiap barisnya. Jenis: chat, gift, join, like, follow, share.
+ * Jika TikTok mengubah web-nya, isi selector di Pengaturan > Lanjutan atau lihat "Diagnosa pembaca". */
 (function () {
   'use strict';
   if (window.__nxTT) return;
-  window.__nxTT = { ver: 3 };
+  window.__nxTT = { ver: 4 };
   var B = window.NexoraTT;
   var CFG = window.__NX_CFG || {};
   if (!B) return;
+  var NOLAYOUT = !!window.__NX_NOLAYOUT;
 
-  var CHAT = ['[data-e2e="chat-message"]', '[data-e2e="live-chat-message"]', '[class*="DivChatMessage"]'];
-  var GIFT = ['[data-e2e="gift-message"]', '[data-e2e="social-message"]', '[class*="DivGiftMessage"]', '[class*="DivSocialMessage"]'];
-  var ROOM = ['[data-e2e="live-chat"]', '[data-e2e="chat-room"]', '[class*="DivChatRoom"]', '[class*="DivLiveChat"]'];
+  var CHAT = ['[data-e2e="chat-message"]', '[data-e2e="live-chat-message"]', '[class*="DivChatMessage"]', '[class*="ChatMessage"]'];
+  var SYS = ['[data-e2e="social-message"]', '[data-e2e="gift-message"]', '[data-e2e="member-message"]', '[data-e2e="like-message"]',
+    '[class*="DivSocialMessage"]', '[class*="DivGiftMessage"]', '[class*="DivMemberMessage"]', '[class*="SocialMessage"]'];
   if (CFG.chat) CHAT.unshift(CFG.chat);
-  if (CFG.gift) GIFT.unshift(CFG.gift);
+  if (CFG.gift) SYS.unshift(CFG.gift);
+  var NAME = '[data-e2e="message-owner-name"],[data-e2e="chat-message-owner-name"],[data-e2e*="owner-name"],[class*="SpanUserName"],[class*="DivUserName"],[class*="UserName"],[class*="Nickname"]';
+  var BODY = '[data-e2e="chat-message-text"],[data-e2e="message-text"],[data-e2e="social-message-text"],[class*="DivComment"],[class*="SpanContent"]';
 
-  var NAME = '[data-e2e="message-owner-name"],[data-e2e="chat-message-owner-name"],[class*="SpanUserName"],[class*="DivUserName"],[class*="UserName"]';
-  var BODY = '[data-e2e="chat-message-text"],[data-e2e="message-text"],[data-e2e="social-message-text"]';
-  var GIFT_RE = /\b(?:sent|sends|mengirim(?:kan)?|gave|memberikan|kirim)\s+(?:an?\s+|sebuah\s+)?(.+)/i;
-  var SKIP_RE = /\b(joined|bergabung|followed|mengikuti|shared|membagikan|liked|menyukai)\b/i;
+  var VERB = '(?:has joined|joined|telah bergabung|bergabung|liked|menyukai|menekan suka|sent likes|followed|started following|mengikuti|shared|membagikan|sent|sends|mengirim(?:kan)?|gave|memberikan|memberi)';
+  var LINE_RE = new RegExp('^(.{1,32}?)\\s+(' + VERB + ')\\b(.*)$', 'i');
+  var BODY_RE = new RegExp('^(' + VERB + ')\\b(.*)$', 'i');
 
-  var recent = {};
-  var ready = false, readyAt = 0, ended = false, pending = false;
+  var recent = {}, ready = false, readyAt = 0, ended = false, pending = false;
+  var container = null, lastFind = 0, history = [], seenRows = 0;
 
-  function pick(sels) {
-    var out = [];
-    for (var i = 0; i < sels.length; i++) {
-      try {
-        var list = document.querySelectorAll(sels[i]);
-        for (var j = 0; j < list.length; j++) if (out.indexOf(list[j]) < 0) out.push(list[j]);
-      } catch (e) { /* selector tidak valid */ }
-    }
-    return out;
-  }
-  function first(sels) {
-    for (var i = 0; i < sels.length; i++) {
-      try { var el = document.querySelector(sels[i]); if (el) return el; } catch (e) {}
-    }
-    return null;
-  }
   function txt(n) { return ((n && (n.innerText || n.textContent)) || '').replace(/\s+/g, ' ').trim(); }
   function seen(key, ttl) {
     var n = Date.now();
-    for (var k in recent) if (n - recent[k] > ttl * 3) delete recent[k];
+    for (var k in recent) if (n - recent[k] > ttl * 3 + 600000) delete recent[k];
     if (recent[key] && n - recent[key] < ttl) return true;
     recent[key] = n;
     return false;
   }
-
-  function parse(el) {
-    var nameEl = el.querySelector(NAME);
-    var user = txt(nameEl).replace(/^@/, '');
-    var full = txt(el);
-    var bodyEl = el.querySelector(BODY);
-    var body = bodyEl ? txt(bodyEl) : full;
-    if (!bodyEl && user && full.indexOf(user) === 0) body = full.slice(user.length).replace(/^[\s:\uFF1A]+/, '');
-    if (!user) {
-      var m = full.match(/^(.{1,30}?)[:\uFF1A]\s+(.+)$/);
-      if (m) { user = m[1].replace(/^@/, ''); body = m[2]; }
+  function all(sels) {
+    var out = [];
+    for (var i = 0; i < sels.length; i++) {
+      try {
+        var l = document.querySelectorAll(sels[i]);
+        for (var j = 0; j < l.length; j++) if (out.indexOf(l[j]) < 0) out.push(l[j]);
+      } catch (e) { /* selector tidak valid */ }
     }
-    return { user: user, body: body.trim(), full: full };
+    return out;
   }
 
-  function giftInfo(el, p) {
-    var m = p.body.match(GIFT_RE) || p.full.match(GIFT_RE);
-    var name = m ? m[1] : p.body;
-    var count = 1;
-    var c = name.match(/[x\u00D7]\s*(\d{1,4})/i);
-    if (c) count = parseInt(c[1], 10);
-    name = name.replace(/[x\u00D7]\s*\d+.*$/i, '').replace(/\s+\d+$/, '').trim();
-    var im = el.querySelector('img[alt]');
-    if (im && im.alt && im.alt.length < 30 && !/avatar|profile/i.test(im.alt)) name = im.alt;
-    if (!name) name = 'Gift';
-    return { name: name.slice(0, 40), count: count };
+  // ---------- cari daftar pesan otomatis ----------
+  function findContainer() {
+    var W = window.innerWidth || 1280, best = null, bs = 0;
+    var els = document.querySelectorAll('div,ul,ol,section');
+    for (var i = 0; i < els.length; i++) {
+      var el = els[i], n = el.children.length;
+      if (n < 3 || n > 700) continue;
+      var r = el.getBoundingClientRect();
+      if (!NOLAYOUT) {
+        if (r.height < 120 || r.width < 80) continue;
+        if (W >= 700 && (r.left < W * 0.45 || r.width > W * 0.5)) continue;
+      }
+      var tot = Math.min(n, 30), ok = 0;
+      for (var j = 0; j < tot; j++) {
+        var t = txt(el.children[n - 1 - j]);
+        if (t.length >= 2 && t.length <= 300) ok++;
+      }
+      if (ok / tot < 0.7) continue;
+      var sc = n * 10 + (NOLAYOUT ? 0 : r.height / 100);
+      if (sc > bs) { bs = sc; best = el; }
+    }
+    return best;
+  }
+
+  // ---------- baca satu baris ----------
+  function parse(el, loose) {
+    var user = '', body = '', full = txt(el);
+    var ne = el.querySelector(NAME), be = el.querySelector(BODY);
+    if (ne) {
+      user = txt(ne).replace(/^@/, '');
+      body = be ? txt(be) : full;
+      if (!be && full.indexOf(txt(ne)) === 0) body = full.slice(txt(ne).length).replace(/^[\s:\uFF1A]+/, '');
+    } else {
+      var kids = [], c = el.children;
+      for (var i = 0; i < c.length; i++) { var t = txt(c[i]); if (t) kids.push(t); }
+      if (kids.length >= 2 && kids[0].length <= 40) { user = kids[0].replace(/[:\uFF1A]\s*$/, '').replace(/^@/, ''); body = kids.slice(1).join(' '); }
+      else {
+        var lines = ((el.innerText || '').split(/\n+/)).map(function (x) { return x.trim(); }).filter(Boolean);
+        if (lines.length >= 2 && lines[0].length <= 40) { user = lines[0].replace(/[:\uFF1A]\s*$/, '').replace(/^@/, ''); body = lines.slice(1).join(' '); }
+        else {
+          var m = full.match(/^(.{1,32}?)\s*[:\uFF1A]\s+(.+)$/);
+          if (m) { user = m[1].replace(/^@/, ''); body = m[2]; }
+          else if (loose) { var m2 = full.match(LINE_RE); if (m2) { user = m2[1].replace(/^@/, ''); body = (m2[2] + m2[3]).trim(); } else body = full; }
+          else body = full;
+        }
+      }
+    }
+    return { user: user.trim(), body: body.trim(), full: full };
+  }
+
+  function classify(el, p, bySys) {
+    var b = p.body, m = b.match(BODY_RE), hasImg = !!el.querySelector('img[src*="gift"],img[alt*="gift" i],img[class*="Gift"]');
+    if (m) {
+      var v = m[1].toLowerCase(), rest = (m[2] || '').trim();
+      if (/join|bergabung/.test(v)) return { k: 'join', t: '', c: 1 };
+      if (/like|suka|menyukai/.test(v)) { var lc = rest.match(/(\d{1,5})/); return { k: 'like', t: '', c: lc ? parseInt(lc[1], 10) : 1 }; }
+      if (/follow|mengikuti/.test(v)) return { k: 'follow', t: '', c: 1 };
+      if (/share|membagikan/.test(v)) return { k: 'share', t: '', c: 1 };
+      if (/sent|sends|mengirim|gave|memberi/.test(v) && (bySys || hasImg || /[x\u00D7]\s*\d/.test(rest) || rest.length < 28)) {
+        var name = rest.replace(/^(an?\s+|sebuah\s+)/i, ''), cnt = 1, cm = name.match(/[x\u00D7]\s*(\d{1,4})/i);
+        if (cm) cnt = parseInt(cm[1], 10);
+        name = name.replace(/[x\u00D7]\s*\d+.*$/i, '').replace(/\s+\d+$/, '').trim();
+        var im = el.querySelector('img[alt]');
+        if (im && im.alt && im.alt.length < 30 && !/avatar|profile/i.test(im.alt)) name = im.alt;
+        return { k: 'gift', t: (name || 'Gift').slice(0, 40), c: cnt };
+      }
+    }
+    if (bySys && !p.user) return null;
+    return { k: 'chat', t: b, c: 1 };
+  }
+
+  function emit(kind, user, text, count) {
+    history.push(kind + ':' + user + ':' + text); if (history.length > 6) history.shift();
+    try { B.event(kind, user || '', text || '', count || 1); } catch (e) {}
+  }
+
+  function handle(el, bySys, silent) {
+    var p = parse(el, true);
+    if (!p.body && !p.user) return;
+    if (p.body.length > 300) return;
+    var c = classify(el, p, bySys);
+    if (!c) return;
+    if (c.k === 'chat' && !p.user) return;
+    if (!p.user && c.k !== 'chat') return;
+    var sig = c.k + '|' + p.user + '|' + c.t + '|' + c.c;
+    if (el.__nxSig === sig) return;
+    el.__nxSig = sig;
+    var ttl = c.k === 'chat' ? 20000 : c.k === 'gift' ? 3000 : c.k === 'like' ? 25000 : 600000;
+    var key = c.k + '|' + p.user + '|' + (c.k === 'chat' ? c.t : c.k === 'gift' ? c.t + '|' + c.c : '');
+    if (seen(key, ttl)) return;
+    seenRows++;
+    if (!silent) emit(c.k, p.user, c.t, c.c);
   }
 
   function scan(silent) {
-    var gifts = pick(GIFT), chats = pick(CHAT), i, el, p;
-    for (i = 0; i < gifts.length; i++) {
-      el = gifts[i]; p = parse(el);
-      if (!p.user || !p.body) continue;
-      var isGift = GIFT_RE.test(p.body) || !!el.querySelector('img[src*="gift"],img[alt*="gift" i]');
-      if (!isGift || (SKIP_RE.test(p.body) && !/(sent|mengirim|gave|memberikan)/i.test(p.body))) continue;
-      var g = giftInfo(el, p);
-      if (seen('g|' + p.user + '|' + g.name + '|' + g.count, 3000)) continue;
-      if (!silent) { try { B.gift(p.user, g.name, g.count); } catch (e) {} }
-    }
-    for (i = 0; i < chats.length; i++) {
-      el = chats[i];
-      if (gifts.indexOf(el) >= 0) continue;
-      p = parse(el);
-      if (!p.user || !p.body || p.body.length > 300) continue;
-      if (seen('c|' + p.user + '|' + p.body, 20000)) continue;
-      if (!silent) { try { B.chat(p.user, p.body); } catch (e) {} }
+    var sys = all(SYS), chats = all(CHAT), i, el;
+    for (i = 0; i < sys.length; i++) handle(sys[i], true, silent);
+    for (i = 0; i < chats.length; i++) { el = chats[i]; if (sys.indexOf(el) < 0) handle(el, false, silent); }
+    if (container && document.documentElement.contains(container)) {
+      var rows = container.children;
+      for (i = 0; i < rows.length; i++) {
+        el = rows[i];
+        if (sys.indexOf(el) >= 0 || chats.indexOf(el) >= 0) continue;
+        // bungkus tunggal: turun satu tingkat
+        if (el.children.length === 1 && txt(el.children[0]) === txt(el)) el = el.children[0];
+        handle(el, false, silent);
+      }
     }
   }
 
   function tick() {
     try {
-      var room = first(ROOM) || first(CHAT);
-      if (room && !ready) {
-        ready = true;
-        readyAt = Date.now() + 2500;
+      var now = Date.now();
+      if ((!container || !document.documentElement.contains(container)) && now - lastFind > 3000) {
+        lastFind = now; container = findContainer();
+      }
+      var found = container || all(CHAT).length || all(SYS).length;
+      if (found && !ready) {
+        ready = true; readyAt = now + 2500;
         B.status('connected', 'Terhubung ke chat live');
       }
-      if (ready) scan(Date.now() < readyAt);
+      if (ready) scan(now < readyAt);
     } catch (e) {}
   }
-  function sched() {
-    if (pending) return;
-    pending = true;
-    setTimeout(function () { pending = false; tick(); }, 150);
-  }
+  function sched() { if (pending) return; pending = true; setTimeout(function () { pending = false; tick(); }, 150); }
 
-  try {
-    new MutationObserver(sched).observe(document.documentElement, { childList: true, subtree: true });
-  } catch (e) {}
+  try { new MutationObserver(sched).observe(document.documentElement, { childList: true, subtree: true }); } catch (e) {}
   setInterval(tick, 1200);
 
-  // Matikan suara & video agar hemat baterai/kuota (chat tetap berjalan).
   setInterval(function () {
     var v = document.querySelectorAll('video,audio');
     for (var i = 0; i < v.length; i++) { try { v[i].muted = true; v[i].volume = 0; v[i].pause(); } catch (e) {} }
   }, 1500);
-
-  // Pertahankan tata letak desktop.
   setInterval(function () {
     var m = document.querySelector('meta[name=viewport]');
     if (m && m.getAttribute('content') !== 'width=1280') m.setAttribute('content', 'width=1280');
   }, 4000);
-
-  // Deteksi live berakhir / tidak live.
   setInterval(function () {
     if (ended) return;
     var t = ((document.body && document.body.innerText) || '').slice(0, 30000).toLowerCase();
     if (/live has ended|live ended|live telah berakhir|live sudah berakhir|sedang tidak live|isn.t live|not currently live/.test(t)) {
-      ended = true;
-      B.status('ended', 'Live sedang tidak berlangsung atau sudah berakhir.');
+      ended = true; B.status('ended', 'Live sedang tidak berlangsung atau sudah berakhir.');
     }
   }, 6000);
+
+  // diagnosa untuk layar Pengaturan
+  setInterval(function () {
+    try {
+      var tags = {}, els = document.querySelectorAll('[data-e2e]'), names = [];
+      for (var i = 0; i < els.length; i++) {
+        var v = els[i].getAttribute('data-e2e');
+        if (/chat|message|social|gift|like|member|comment|join|live/i.test(v) && !tags[v]) { tags[v] = 1; names.push(v); }
+      }
+      var t = ((document.body && document.body.innerText) || '').slice(0, 4000).toLowerCase();
+      B.diag(JSON.stringify({
+        lebar: window.innerWidth, wadahOtomatis: !!container, barisChat: all(CHAT).length, barisSistem: all(SYS).length,
+        barisDibaca: seenRows, video: document.querySelectorAll('video').length, perluLogin: /log in to|masuk untuk|log in|login/.test(t) && !container,
+        data_e2e: names.slice(0, 14), terakhir: history.slice(-4)
+      }));
+    } catch (e) {}
+  }, 4000);
 })();

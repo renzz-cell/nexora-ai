@@ -55,8 +55,7 @@ class MainActivity : Activity() {
 
         live = LiveLink(
             this, root,
-            onChat = { u, t -> engine.onComment(u, t) },
-            onGift = { u, g, c -> engine.onGift(u, g, c) },
+            onEvent = { k, u, t, c -> engine.onLiveEvent(k, u, t, c) },
             onStatus = { s, m -> emit(JSONObject().put("t", "live").put("v", s).put("msg", m)) }
         )
 
@@ -276,6 +275,11 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun clearMemory() {
             engine.resetMemory()
+        }
+
+        @JavascriptInterface
+        fun getDiag(): String {
+            return if (live.isActive) live.lastDiag else ""
         }
 
         @JavascriptInterface

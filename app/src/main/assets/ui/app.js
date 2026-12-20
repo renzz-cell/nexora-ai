@@ -8,7 +8,7 @@
     var n = function () {};
     return { getSettings: function () { return JSON.stringify(st); }, saveSettings: function (j) { st = Object.assign(st, JSON.parse(j)); },
       testKey: n, listModels: n, openLogin: n, logoutTikTok: n, connectLive: n, disconnectLive: n, ask: n, speakTest: n,
-      stopTalking: n, clearMemory: n, showTikTok: n, openUrl: n, startOverlay: n, stopOverlay: n };
+      stopTalking: n, clearMemory: n, showTikTok: n, openUrl: n, startOverlay: n, stopOverlay: n, getDiag: function () { return ''; } };
   })();
 
   var OV = /[?&]overlay=1/.test(location.search);
@@ -40,6 +40,17 @@
     b.appendChild(w); b.appendChild(document.createTextNode(text));
     row.appendChild(av); row.appendChild(b);
     feed.appendChild(row); trimFeed();
+  }
+  var noteTimes = [];
+  function addNote(kind, user, text) {
+    var now = Date.now(); noteTimes = noteTimes.filter(function (t) { return now - t < 5000; });
+    if (noteTimes.length >= 3) return;
+    noteTimes.push(now);
+    var row = document.createElement('div'); row.className = 'msg note ' + kind;
+    var b = document.createElement('div'); b.className = 'b';
+    var w = document.createElement('span'); w.className = 'who'; w.textContent = user;
+    b.appendChild(w); b.appendChild(document.createTextNode(text));
+    row.appendChild(b); feed.appendChild(row); trimFeed();
   }
   var lastGift = { key: '', el: null, n: null, t: 0 };
   var GIFT_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="#2a1a00" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="9" width="18" height="12" rx="2"/><path d="M12 9v12M3 13h18M12 9c-2-4-6-4-6-1.5S10 9 12 9zm0 0c2-4 6-4 6-1.5S14 9 12 9z"/></svg>';
@@ -116,6 +127,9 @@
       switch (e.t) {
         case 'comment': addMsg(e.user, e.text); break;
         case 'gift': addGift(e.user, e.gift, e.count); splash(e.user, e.gift, e.count); Holo.gift(); break;
+        case 'join': addNote('join', e.user, 'bergabung'); break;
+        case 'like': addNote('like', e.user, 'menyukai live'); break;
+        case 'follow': addNote('follow', e.user, 'mulai mengikuti'); break;
         case 'state': Holo.setState(e.v); break;
         case 'say': say(e.text, e.to, e.ctx); break;
         case 'word': word(e.s, e.e); break;
@@ -158,7 +172,7 @@
     $('fUser').value = S.tiktokUser || '';
     $('fRate').value = S.voiceRate; $('oRate').textContent = (+S.voiceRate).toFixed(2);
     $('fPitch').value = S.voicePitch; $('oPitch').textContent = (+S.voicePitch).toFixed(2);
-    $('fMode').value = S.replyMode; $('fCool').value = S.cooldown; $('fThanks').checked = !!S.thankGifts;
+    $('fMode').value = S.replyMode; $('fCool').value = S.cooldown; $('fThanks').checked = !!S.thankGifts; $('fJoins').checked = S.greetJoins !== false; $('fLikes').checked = S.thankLikes !== false; $('fFollows').checked = S.thankFollows !== false;
     $('fPersona').value = S.persona || ''; $('fQual').value = String(S.quality);
     $('fChatSel').value = S.chatSelector || ''; $('fGiftSel').value = S.giftSelector || '';
     $('ver').textContent = 'Nexora ' + (S.ver || '') + ' - dikembangkan oleh Renzz';
@@ -170,7 +184,7 @@
       tiktokUser: $('fUser').value.trim().replace(/^@/, ''),
       voiceRate: parseFloat($('fRate').value), voicePitch: parseFloat($('fPitch').value),
       replyMode: $('fMode').value, cooldown: Math.max(0, Math.min(30, parseInt($('fCool').value, 10) || 0)),
-      thankGifts: $('fThanks').checked, persona: $('fPersona').value.trim(),
+      thankGifts: $('fThanks').checked, greetJoins: $('fJoins').checked, thankLikes: $('fLikes').checked, thankFollows: $('fFollows').checked, persona: $('fPersona').value.trim(),
       quality: parseInt($('fQual').value, 10), chatSelector: $('fChatSel').value.trim(), giftSelector: $('fGiftSel').value.trim()
     };
   }
@@ -215,6 +229,13 @@
     $('btnLogin').onclick = function () { persist(); A.openLogin(); };
     $('btnLogout').onclick = function () { A.logoutTikTok(); };
     $('btnView').onclick = function () { persist(); if (live.v === 'off') toast('Tekan Mulai live dulu, lalu buka halaman live.'); else { closeSheet(); A.showTikTok(true); } };
+    $('btnDiag').onclick = function () {
+      var o = $('diagOut'), raw = '';
+      try { raw = A.getDiag(); } catch (e) {}
+      o.classList.add('show');
+      if (!raw) { o.textContent = 'Belum ada data. Tekan Mulai live dulu, tunggu 10 detik, lalu ketuk lagi.'; return; }
+      try { var d = JSON.parse(raw); o.textContent = JSON.stringify(d, null, 1); } catch (e) { o.textContent = raw; }
+    };
     $('btnVoice').onclick = function () { persist(); A.speakTest(); };
     $('btnMem').onclick = function () { A.clearMemory(); toast('Nexora melupakan percakapan sebelumnya', true); };
     $('fRate').oninput = function () { $('oRate').textContent = (+this.value).toFixed(2); };

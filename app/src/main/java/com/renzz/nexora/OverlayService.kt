@@ -167,8 +167,7 @@ class OverlayService : Service() {
 
         live = LiveLink(
             this, host,
-            onChat = { u, t -> Core.engine.onComment(u, t) },
-            onGift = { u, g, c -> Core.engine.onGift(u, g, c) },
+            onEvent = { k, u, t, c -> Core.engine.onLiveEvent(k, u, t, c) },
             onStatus = { s, m -> Core.emit(JSONObject().put("t", "live").put("v", s).put("msg", m)) }
         )
 

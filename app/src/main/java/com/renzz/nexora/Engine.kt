@@ -14,7 +14,7 @@ class Engine(ctx: Context, private val store: Store, private val emitter: (JSONO
     private class Ev(
         val kind: String,
         val user: String,
-        val text: String,
+        var text: String,
         var count: Int,
         val score: Int,
         val ts: Long = System.currentTimeMillis()
@@ -24,6 +24,10 @@ class Engine(ctx: Context, private val store: Store, private val emitter: (JSONO
     private val voice = Voice(ctx)
     private val items = ArrayList<Ev>()
     private val thanked = HashMap<String, Long>()
+    private val greeted = HashSet<String>()
+    private val likedAt = HashMap<String, Long>()
+    private val followed = HashSet<String>()
+
     private val signal = Semaphore(0)
 
     @Volatile
@@ -31,6 +35,12 @@ class Engine(ctx: Context, private val store: Store, private val emitter: (JSONO
 
     @Volatile
     private var lastEnd = 0L
+
+    @Volatile
+    private var lastJoinSpeak = 0L
+
+    @Volatile
+    private var lastLikeSpeak = 0L
     private var worker: Thread? = null
 
     @Volatile
@@ -42,6 +52,9 @@ class Engine(ctx: Context, private val store: Store, private val emitter: (JSONO
 
     fun start() {
         if (running) return
+        synchronized(greeted) { greeted.clear() }
+        synchronized(likedAt) { likedAt.clear() }
+        synchronized(followed) { followed.clear() }
         running = true
         val myGen = ++gen
         val th = Thread { loop(myGen) }
@@ -88,6 +101,76 @@ class Engine(ctx: Context, private val store: Store, private val emitter: (JSONO
         enqueue(Ev("comment", user, t, 1, score))
     }
 
+    /** Pintu masuk semua kejadian dari halaman live TikTok. */
+    fun onLiveEvent(kind: String, user: String, text: String, count: Int) {
+        when (kind) {
+            "chat" -> onComment(user, text)
+            "gift" -> onGift(user, text, count)
+            "join" -> onJoin(user)
+            "like" -> onLike(user, count)
+            "follow" -> onFollow(user)
+            "share" -> emit { put("t", "share"); put("user", user) }
+        }
+    }
+
+    private fun hasQueued(kind: String): Boolean = synchronized(items) { items.any { it.kind == kind } }
+
+    private fun onJoin(user: String) {
+        val u = user.trim()
+        if (u.isEmpty()) return
+        emit { put("t", "join"); put("user", u) }
+        if (!store.all().optBoolean("greetJoins", true)) return
+        val now = System.currentTimeMillis()
+        if (now - lastJoinSpeak < 12000 && !hasQueued("join")) return
+        synchronized(greeted) {
+            if (greeted.contains(u)) return
+            if (greeted.size > 600) greeted.clear()
+            greeted.add(u)
+        }
+        enqueueBatch("join", u, 1)
+    }
+
+    private fun onLike(user: String, count: Int) {
+        val u = user.trim()
+        if (u.isEmpty()) return
+        emit { put("t", "like"); put("user", u); put("count", count) }
+        if (!store.all().optBoolean("thankLikes", true)) return
+        val now = System.currentTimeMillis()
+        if (now - lastLikeSpeak < 25000 && !hasQueued("like")) return
+        synchronized(likedAt) {
+            val last = likedAt[u]
+            if (last != null && now - last < 90000) return
+            if (likedAt.size > 600) likedAt.clear()
+            likedAt[u] = now
+        }
+        enqueueBatch("like", u, 0)
+    }
+
+    private fun onFollow(user: String) {
+        val u = user.trim()
+        if (u.isEmpty()) return
+        emit { put("t", "follow"); put("user", u) }
+        if (!store.all().optBoolean("thankFollows", true)) return
+        synchronized(followed) {
+            if (followed.contains(u)) return
+            followed.add(u)
+        }
+        enqueue(Ev("follow", u, "", 1, 8))
+    }
+
+    private fun enqueueBatch(kind: String, user: String, score: Int) {
+        synchronized(items) {
+            val ex = items.firstOrNull { it.kind == kind }
+            if (ex != null) {
+                val names = ex.text.split(", ")
+                if (!names.contains(user) && names.size < 4) ex.text = ex.text + ", " + user
+                return
+            }
+            items.add(Ev(kind, "", user, 1, score))
+        }
+        signal.release()
+    }
+
     fun onGift(user: String, gift: String, count: Int) {
         emit { put("t", "gift"); put("user", user); put("gift", gift); put("count", count) }
         if (!store.all().optBoolean("thankGifts", true)) return
@@ -131,7 +214,7 @@ class Engine(ctx: Context, private val store: Store, private val emitter: (JSONO
             }
             items.add(e)
             while (items.size > max) {
-                val victim = items.filter { it.kind == "comment" }
+                val victim = items.filter { it.kind == "comment" || it.kind == "join" || it.kind == "like" }
                     .minWithOrNull(compareBy<Ev>({ it.score }, { it.ts })) ?: break
                 items.remove(victim)
             }
@@ -141,10 +224,16 @@ class Engine(ctx: Context, private val store: Store, private val emitter: (JSONO
 
     private fun pick(): Ev? = synchronized(items) {
         val now = System.currentTimeMillis()
-        items.removeAll { (it.kind == "comment" && now - it.ts > 30_000) || (it.kind == "gift" && now - it.ts > 90_000) }
-        val chosen = items.firstOrNull { it.kind == "manual" }
-            ?: items.firstOrNull { it.kind == "gift" }
-            ?: items.maxWithOrNull(compareBy<Ev>({ it.score }, { it.ts }))
+        items.removeAll {
+            (it.kind == "comment" && now - it.ts > 30_000) || (it.kind == "gift" && now - it.ts > 90_000) ||
+                ((it.kind == "join" || it.kind == "like") && now - it.ts > 40_000) || (it.kind == "follow" && now - it.ts > 90_000)
+        }
+        // sapaan & like ditunda ±4 detik agar bisa digabung
+        val ready = items.filter { (it.kind != "join" && it.kind != "like") || now - it.ts >= 4000 }
+        val chosen = ready.firstOrNull { it.kind == "manual" }
+            ?: ready.firstOrNull { it.kind == "gift" }
+            ?: ready.firstOrNull { it.kind == "follow" }
+            ?: ready.maxWithOrNull(compareBy<Ev>({ it.score }, { it.ts }))
         if (chosen != null) items.remove(chosen)
         chosen
     }
@@ -183,6 +272,9 @@ class Engine(ctx: Context, private val store: Store, private val emitter: (JSONO
             "gift" -> "[GIFT] ${e.user} mengirim gift \"${e.text}\"" +
                 (if (e.count > 1) " sebanyak ${e.count}x" else "") + ". Sambut dan ucapkan terima kasih."
             "comment" -> "[KOMENTAR dari ${e.user}] ${e.text}"
+            "join" -> "[PENONTON BARU] ${e.text} baru bergabung ke live. Sapa mereka dengan hangat dan singkat, sebut namanya."
+            "like" -> "[LIKE] ${e.text} menekan like. Ucapkan terima kasih singkat."
+            "follow" -> "[FOLLOW] ${e.user} baru saja mengikuti. Ucapkan terima kasih dengan hangat."
             else -> e.text
         }
         val reply = try {
@@ -202,8 +294,13 @@ class Engine(ctx: Context, private val store: Store, private val emitter: (JSONO
             emit { put("t", "state"); put("v", "idle") }
             return
         }
-        val ctxText = if (e.kind == "gift") "Gift ${e.text}" + (if (e.count > 1) " x${e.count}" else "") else e.text
-        speak(reply, if (e.kind == "manual") "" else e.user, ctxText)
+        if (e.kind == "join") lastJoinSpeak = System.currentTimeMillis()
+        if (e.kind == "like") lastLikeSpeak = System.currentTimeMillis()
+        val ctxText = if (e.kind == "join") "Penonton baru: " + e.text
+        else if (e.kind == "like") "Like dari " + e.text
+        else if (e.kind == "follow") "Follow baru"
+        else if (e.kind == "gift") "Gift ${e.text}" + (if (e.count > 1) " x${e.count}" else "") else e.text
+        speak(reply, if (e.kind == "manual" || e.kind == "join" || e.kind == "like") "" else e.user, ctxText)
     }
 
     private fun speak(reply: String, to: String, ctxText: String) {

@@ -23,8 +23,7 @@ import org.json.JSONObject
 class LiveLink(
     private val ctx: Context,
     private val host: FrameLayout,
-    private val onChat: (String, String) -> Unit,
-    private val onGift: (String, String, Int) -> Unit,
+    private val onEvent: (String, String, String, Int) -> Unit,
     private val onStatus: (String, String) -> Unit
 ) {
     private var web: WebView? = null
@@ -33,6 +32,10 @@ class LiveLink(
 
     @Volatile
     private var connected = false
+
+    @Volatile
+    var lastDiag: String = ""
+        private set
 
     val isActive: Boolean get() = web != null
 
@@ -121,13 +124,23 @@ class LiveLink(
 
     inner class Bridge {
         @JavascriptInterface
+        fun event(kind: String, user: String, text: String, count: Int) {
+            onEvent(kind, user, text, count)
+        }
+
+        @JavascriptInterface
         fun chat(user: String, text: String) {
-            onChat(user, text)
+            onEvent("chat", user, text, 1)
         }
 
         @JavascriptInterface
         fun gift(user: String, gift: String, count: Int) {
-            onGift(user, gift, count)
+            onEvent("gift", user, gift, count)
+        }
+
+        @JavascriptInterface
+        fun diag(json: String) {
+            lastDiag = json
         }
 
         @JavascriptInterface

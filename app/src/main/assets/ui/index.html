@@ -101,6 +101,8 @@
       <button class="btn" id="btnOverlay2" type="button">Mode overlay (satu HP)</button>
       <p class="hint">Hologram Nexora mengambang di atas aplikasi TikTok. Buka TikTok, mulai live dengan berbagi layar, dan Nexora tetap membaca komentar serta menjawab.</p>
       <button class="btn ghost" id="btnView" type="button">Lihat halaman live</button>
+      <button class="btn ghost" id="btnDiag" type="button">Diagnosa pembaca komentar</button>
+      <pre class="diag" id="diagOut"></pre>
       <p class="hint">Nexora membaca komentar dan gift dari halaman live akun ini. Mulai dengan tombol Mulai live di layar utama.</p>
     </section>
 
@@ -124,6 +126,9 @@
       <label for="fCool">Jeda antar jawaban (detik)</label>
       <input id="fCool" type="number" min="0" max="30" inputmode="numeric">
       <label class="check"><input id="fThanks" type="checkbox"> Ucapkan terima kasih untuk gift</label>
+      <label class="check"><input id="fJoins" type="checkbox"> Sapa penonton yang baru bergabung</label>
+      <label class="check"><input id="fLikes" type="checkbox"> Terima kasih untuk yang menekan like</label>
+      <label class="check"><input id="fFollows" type="checkbox"> Terima kasih untuk yang follow</label>
       <label for="fPersona">Instruksi tambahan untuk Nexora</label>
       <textarea id="fPersona" rows="3" placeholder="Contoh: Nama host adalah Renzz. Topik live: game dan teknologi."></textarea>
       <button class="btn ghost" id="btnMem" type="button">Lupakan percakapan</button>

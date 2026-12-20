@@ -90,6 +90,11 @@ body.ov .splash{top:24%}
 .msg.gift .av svg{width:15px;height:15px}
 .msg.gift b.n{color:#fff2d2}
 
+.msg.note{padding:3px 10px;background:rgba(3,14,20,.42);font-size:12.5px;color:var(--dim);border-radius:10px}
+.msg.note .av{display:none}.msg.note .b{padding-top:0;font-size:12.5px}.msg.note .who{color:var(--dim);font-weight:600}
+.msg.note.like .who,.msg.note.follow .who{color:var(--cy)}
+.diag{margin:10px 0 0;padding:10px;border-radius:10px;border:1px solid var(--line);background:rgba(109,244,255,.04);font:12px/1.4 ui-monospace,monospace;color:var(--dim);white-space:pre-wrap;word-break:break-all;display:none;-webkit-user-select:text;user-select:text}
+.diag.show{display:block}
 .composer{display:flex;gap:8px;align-items:center}
 .composer input{flex:1;min-width:0;height:46px;border-radius:23px;border:1px solid var(--line);background:var(--glass);color:var(--ice);padding:0 16px;font:inherit;font-size:15px;outline:none;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
 .composer input::placeholder{color:var(--dim)}
